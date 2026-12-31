@@ -90,8 +90,8 @@ const Sound = (() => {
       step++; at += six;
     }
   }
-  function duck() { if (!on || !mus) return; const t = now(), v = vol * .5; mus.gain.cancelScheduledValues(t); mus.gain.setTargetAtTime(v * .55, t, .005); mus.gain.setTargetAtTime(v, t + .12, .12); }
-  function level() { if (mus) { mus.gain.cancelScheduledValues(now()); mus.gain.setTargetAtTime(on ? vol * .5 : 0, now(), .03); } }
+  function duck() { if (!on || !mus) return; const t = now(), v = vol * .5 * quiet; mus.gain.cancelScheduledValues(t); mus.gain.setTargetAtTime(v * .55, t, .005); mus.gain.setTargetAtTime(v, t + .12, .12); }
+  function level() { if (mus) { mus.gain.cancelScheduledValues(now()); mus.gain.setTargetAtTime(on ? vol * .5 * quiet : 0, now(), .03); } }
   function start() {
     if (!ac || playing) return; playing = true; heat = 0;
     if (own.music && !song) { const s = ac.createBufferSource(); s.buffer = own.music; s.loop = true; s.connect(mus); s.start(); return void (timer = { stop: () => s.stop() }); }
@@ -103,6 +103,11 @@ const Sound = (() => {
     unlock(); stop(); if (song) URL.revokeObjectURL(song.src); song = null; songGain?.disconnect(); if (!file) return;
     song = new Audio(URL.createObjectURL(file)); song.loop = true; songGain = ac.createMediaElementSource(song); songGain.connect(mus);
   }
-  return { unlock, shot, reload, play, start, stop, useSong, set heat(v) { heat = v ? 1 : 0; }, set style(s) { style = s; }, music(o, v) { on = o; vol = v; level(); }, get on() { return on; }, get running() { return playing; },
+  let quiet = 1;
+  function talk(v) { const q = v ? .35 : 1; if (q !== quiet && mus) { quiet = q; level(); } } // music dips while a teammate speaks
+  function meter(stream) { // loudness of a teammate's voice, 0 to 1
+    unlock(); const a = ac.createAnalyser(); a.fftSize = 512; ac.createMediaStreamSource(stream).connect(a); const d = new Float32Array(512); return () => { a.getFloatTimeDomainData(d); return Math.sqrt(d.reduce((s, x) => s + x * x, 0) / 512); };
+  }
+  return { talk, meter, unlock, shot, reload, play, start, stop, useSong, set heat(v) { heat = v ? 1 : 0; }, set style(s) { style = s; }, music(o, v) { on = o; vol = v; level(); }, get on() { return on; }, get running() { return playing; },
     async render(id, secs = 1.6) { const keep = [ac, sfx, guns, mus, bus, room, noise]; ac = new OfflineAudioContext(1, 44100 * secs, 44100); build(ac); const o = ac; id === 'music' ? (step = 96, at = 0, on = true, Object.defineProperty(o, 'currentTime', { value: secs }), level(), bar()) : shot(id); [ac, sfx, guns, mus, bus, room, noise] = keep; return (await o.startRendering()).getChannelData(0); } };
 })();

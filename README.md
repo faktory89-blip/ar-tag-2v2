@@ -6,7 +6,7 @@ Browser laser tag for iPhone and Android. Your phone's camera is the scope and r
 
 1. Open the page in Safari or Chrome. One person taps **Create a game**.
 2. Everyone else scans the QR code or types the 4-letter code, then picks a team.
-3. Wear different colored shirts. Scan each player once; every phone gets it. The inner box shows the color being read. Anyone whose shirt does not match a scanned player is ignored.
+3. Any clothes work, as long as everyone looks different. Scan each player once: they stand about 10 feet back and turn all the way around for 12 seconds.
 4. Pick a weapon, then the host starts the match. At zero health you're out for 6 seconds.
 
 Each point of damage is worth 1 point, and tagging someone out adds 50. The team with the most points wins.
@@ -14,6 +14,10 @@ Each point of damage is worth 1 point, and tagging someone out adds 50. The team
 The host's phone referees the match, so keep its screen on and the page open.
 
 Play in a yard, gym or house you have permission to use. Walk, look up often, and stay clear of roads, stairs and bystanders.
+
+## Team voice
+
+Tap **Turn on team voice** in the lobby or **Voice** in the match. Only teammates are connected, phone to phone. Use earbuds.
 
 ## Playing outside
 
@@ -31,11 +35,12 @@ Realistic gunfire sounds can alarm neighbors. Use an earbud or switch to the toy
 
 | File | Job |
 | --- | --- |
-| `vision.js` | Finds people (MediaPipe Pose), then names them by printed marker or shirt color |
+| `vision.js` | Finds people (MediaPipe Pose and Object Detector), tests shots against their outline, and names them by marker or clothing |
 | `net.js` | Phone-to-phone links (PeerJS/WebRTC). The host decides health, score and time |
 | `weapons.js` | Damage, range, recoil, ammo and reload for each weapon |
 | `viewmodel.js` | The 3D weapon in your hands (three.js) |
 | `audio.js` | Weapon sounds and the match music |
+| `voice.js` | Team voice chat |
 | `game.js` | Screens, controls, sound and drawing |
 
 Camera frames are processed on the phone and are never sent to other players.

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#14171a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>AR Tag 2v2</title>
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}</script>
 </head>
 <body>
@@ -36,13 +36,18 @@
   <div id="hostBox" hidden>
     <div class="row"><label for="area">Play area</label><select id="area"><option value="0">Inside, no limit</option><option value="100">Outside, 100 ft</option><option value="200">Outside, 200 ft</option><option value="400">Outside, 400 ft</option></select></div>
     <p id="areaHint" class="hint" hidden>The area is a circle around where you stand when you press Start, so pick a spot well away from traffic. Keep everyone in that circle and off other people's property.</p>
-    <div class="row"><label for="mins">Match length</label><select id="mins"><option value="3">3 min</option><option value="5" selected>5 min</option><option value="10">10 min</option></select></div>
+    <div class="row"><label for="mins">Match length</label><select id="mins"><option value="3">3 min</option><option value="5" selected>5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="custom">Custom</option><option value="0">Unlimited</option></select></div>
+    <div class="row" id="customRow" hidden><label for="customMins">Minutes</label><input id="customMins" type="number" inputmode="numeric" min="1" max="180" value="20"></div>
+    <p id="openHint" class="hint" hidden>The match runs until you end it. Tap Points, then End match.</p>
     <button id="start" class="big">Start match</button>
   </div>
   <p id="waitHost" class="hint" hidden>Waiting for the host to start.</p>
   <h2>Your weapon</h2>
   <div id="guns" class="guns"></div>
   <p class="hint">Everyone also carries a pistol. You can change weapons while you're out.</p>
+  <h2>Team voice</h2>
+  <div class="row"><button id="voice">Turn on team voice</button></div>
+  <p id="voiceMsg" class="hint">Talk with your team during the match. Everyone who wants to talk turns it on. Use earbuds so the game sounds don't echo.</p>
   <h2>Your sound</h2>
   <div class="row"><label for="gunSound">Weapon sounds</label><select id="gunSound"><option value="real">Realistic</option><option value="toy">Toy blaster</option></select></div>
   <p class="hint">Outside, use earbuds in one ear or the toy sounds. Realistic gunfire from a phone can scare neighbors.</p>
@@ -55,15 +60,16 @@
 
 <div id="scan" class="over">
   <div class="top"><button id="scanBack">Back</button><span id="scanWho"></span></div>
-  <div class="bottom"><p id="scanMsg"></p><button id="scanGo" class="big">Scan shirt</button></div>
+  <div class="bottom"><p id="scanMsg"></p><div id="scanBar"><i></i></div><button id="scanGo" class="big">Start body scan</button></div>
 </div>
 
 <div id="game" class="over">
   <div class="top score"><span id="sRed" class="red"></span><span id="clock"></span><span id="sBlue" class="blue"></span></div>
-  <div class="mine"><button id="mute" aria-label="Music on or off">♪</button><div id="myPts"></div><button id="board" aria-label="Show everyone's points">Points</button></div>
-  <div id="table"></div>
+  <div class="mine"><div class="left"><button id="mute" aria-label="Music on or off">♪</button><button id="mic">Voice</button></div><div id="myPts"></div><button id="board" aria-label="Show everyone's points">Points</button></div>
+  <div id="table"><div id="tableRows"></div><button id="end" hidden>End match</button></div>
   <div id="oob">Outside the play area. Head back to shoot.</div>
   <div id="feed" aria-live="polite"></div>
+  <div id="talk"></div>
   <div id="note"></div>
   <div class="bottom gamebar">
     <div class="hp"><small>Health</small><div><i id="hpBar"></i></div><b id="hpNum"></b></div>
@@ -91,11 +97,12 @@
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/js-aruco2@2.0.0/src/cv.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/js-aruco2@2.0.0/src/aruco.js"></script>
-<script src="weapons.js?v=3"></script>
-<script src="audio.js?v=3"></script>
-<script src="vision.js?v=3"></script>
-<script src="net.js?v=3"></script>
-<script src="game.js?v=3"></script>
-<script type="module" src="viewmodel.js?v=3"></script>
+<script src="weapons.js?v=4"></script>
+<script src="audio.js?v=4"></script>
+<script src="vision.js?v=4"></script>
+<script src="net.js?v=4"></script>
+<script src="voice.js?v=4"></script>
+<script src="game.js?v=4"></script>
+<script type="module" src="viewmodel.js?v=4"></script>
 </body>
 </html>

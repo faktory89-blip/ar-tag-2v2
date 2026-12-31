@@ -7,7 +7,7 @@ const Net = (() => {
   const opts = broker ? { host: broker.split(':')[0], port: +(broker.split(':')[1] || 443), path: '/', secure: !/^(localhost|127\.)/.test(broker) } : {};
   let peer, conn, host = false, code = '', myId = null, S = null, hostT, lastHeard = 0, joinInfo, closing = false;
   const conns = new Map(), tokens = new Map();
-  const cb = { state() {}, event() {}, status() {} };
+  const cb = { state() {}, event() {}, status() {}, call(c) { c.close(); } };
   let token; try { token = sessionStorage.artagToken ||= crypto.randomUUID(); } catch { token = Math.random().toString(36).slice(2); }
   const clean = n => String(n || 'Player').replace(/\s+/g, ' ').trim().slice(0, 12) || 'Player';
 
@@ -21,18 +21,19 @@ const Net = (() => {
   }
   const send = (c, m) => { try { c.open && c.send(m); } catch (e) { console.warn(e); } };
   const view = () => ({ t: 'state', s: { ...S, players: S.players.map(({ _shot, _gone, ...p }) => p) } });
-  function push() { const v = view(); for (const c of conns.values()) send(c, v); cb.state(v.s); }
+  // `light` leaves out the clothing scans, which only change in the lobby, so mid-fight updates stay small
+  function push(light) { const v = view(), out = light === true ? { t: 'state', s: { ...v.s, players: v.s.players.map(({ sigs, ...p }) => p) } } : v; for (const c of conns.values()) send(c, out); cb.state(v.s); }
   function event(e) { const m = { t: 'event', e }; for (const c of conns.values()) send(c, m); cb.event(e); }
   function act(id, m) {
     const p = S.players.find(p => p.id === id); if (!p || !m) return;
+    if (m.t === 'voice') { p.voice = m.on === true; return push(); }
     if (m.t === 'gun') { if (Object.hasOwn(WEAPONS, m.id) && (S.phase !== 'play' || p.down > 0)) { p.gun = m.id; push(); } return; }
     if (S.phase === 'lobby') {
       if (m.t === 'team' && (m.team === 'red' || m.team === 'blue') && S.players.filter(o => o.team === m.team && o !== p).length < 4) p.team = m.team;
       if (m.t === 'sig') {
         const o = S.players.find(o => o.id === m.id);
-        if (o && Array.isArray(m.sigs) && m.sigs.length && m.sigs.length <= 4 && m.sigs.every(s => Array.isArray(s) && s.length === 16 && s.every(v => v >= 0 && v <= 1))) o.sigs = [...o.sigs, ...m.sigs].slice(-4);
+        if (o && Array.isArray(m.sigs) && m.sigs.length && m.sigs.length <= 6 && m.sigs.every(s => Array.isArray(s) && s.length === 32 && s.every(v => v >= 0 && v <= 1))) o.sigs = m.sigs;
       }
-      if (m.t === 'clearsig') { const o = S.players.find(o => o.id === m.id); if (o) o.sigs = []; }
       return push();
     }
     if (m.t !== 'shot' || S.phase !== 'play' || p.down > 0) return;
@@ -48,10 +49,10 @@ const Net = (() => {
   }
   let last = 0, sent = 0, dirtyHit = false;
   function clock() {
-    const now = Date.now(), dt = now - last; last = now; let dirty = dirtyHit || now - sent > 900; dirtyHit = false;
+    const now = Date.now(), dt = now - last; last = now; const hit = dirtyHit; let dirty = now - sent > 900; dirtyHit = false;
     if (S.phase === 'ready' || S.phase === 'play') {
-      S.left -= dt;
-      if (S.left <= 0) { if (S.phase === 'ready') { S.phase = 'play'; S.left = S.mins * 60000; } else { S.phase = 'over'; S.left = 0; } dirty = true; }
+      const open = S.phase === 'play' && !S.mins; S.left += open ? dt : -dt; // an unlimited match counts up
+      if (!open && S.left <= 0) { if (S.phase === 'ready') { S.phase = 'play'; S.left = S.mins * 60000; } else { S.phase = 'over'; S.left = 0; } dirty = true; }
       for (const p of S.players) {
         if (p.down > 0 && (p.down -= dt) <= 0) { p.down = 0; p.hp = 100; p.shield = SHIELD; dirty = true; }
         else if (p.shield > 0) p.shield = Math.max(0, p.shield - dt);
@@ -61,7 +62,7 @@ const Net = (() => {
       const n = S.players.length; S.players = S.players.filter(p => p.on || now - p._gone < 10000);
       if (S.players.length !== n) { for (const [t, id] of tokens) if (!S.players.some(p => p.id === id)) tokens.delete(t); dirty = true; }
     }
-    if (dirty) { sent = now; push(); }
+    if (dirty) { sent = now; push(); } else if (hit) push(true);
   }
   function accept(c) {
     c.on('data', m => {
@@ -74,7 +75,7 @@ const Net = (() => {
           p = add(m.name); tokens.set(String(m.token), p.id);
         }
         const old = conns.get(p.id); conns.set(p.id, c); c._id = p.id; if (old && old !== c) old.close();
-        p.on = true; send(c, { t: 'you', id: p.id }); return push();
+        p.pid = c.peer; p.voice = false; p.on = true; send(c, { t: 'you', id: p.id }); return push();
       }
       if (c._id && conns.get(c._id) === c) act(c._id, m);
     });
@@ -89,8 +90,8 @@ const Net = (() => {
       const go = () => {
         code = Array.from({ length: 4 }, () => 'BCDFGHJKMNPQRSTVWXZ'[Math.floor(Math.random() * 19)]).join('');
         peer = new Peer(PRE + code, opts);
-        peer.on('open', () => { if (opened) return; opened = true; S = blank(); myId = add(name).id; last = Date.now(); hostT = setInterval(clock, 100); ok(code); push(); });
-        peer.on('connection', accept);
+        peer.on('open', () => { if (opened) return; opened = true; S = blank(); { const p = add(name); myId = p.id; p.pid = PRE + code; } last = Date.now(); hostT = setInterval(clock, 100); ok(code); push(); });
+        peer.on('connection', accept); peer.on('call', c => cb.call(c));
         peer.on('disconnected', () => opened && setTimeout(() => { try { peer.disconnected && !peer.destroyed && peer.reconnect(); } catch {} }, 1500));
         peer.on('error', e => { if (e.type === 'unavailable-id' && !opened && tries++ < 5) { peer.destroy(); go(); } else if (!opened) no(e); else console.warn(e); });
       };
@@ -106,7 +107,7 @@ const Net = (() => {
       if (c !== conn || !m) return; lastHeard = Date.now();
       if (m.t === 'you') { myId = m.id; cb.status(''); joinInfo.ok?.(code); joinInfo.ok = joinInfo.no = null; }
       if (m.t === 'no') { closing = true; joinInfo.no?.(new Error(m.why)); }
-      if (m.t === 'state' && myId) { S = m.s; cb.state(S); }
+      if (m.t === 'state' && myId) { for (const p of m.s.players) p.sigs ??= S?.players.find(o => o.id === p.id)?.sigs || []; S = m.s; cb.state(S); }
       if (m.t === 'event' && S) cb.event(m.e);
     });
   }
@@ -116,7 +117,7 @@ const Net = (() => {
       const fail = e => { closing = true; clearInterval(hostT); no(e); };
       joinInfo = { name, ok, no: fail }; lastHeard = Date.now();
       setTimeout(() => joinInfo.no?.(new Error("Couldn't connect to the host. Put every phone on the same Wi-Fi, or outside, on one phone's hotspot. Then try again.")), 20000);
-      peer = new Peer(opts);
+      peer = new Peer(opts); peer.on('call', c => cb.call(c));
       peer.on('open', () => { if (!conn || !conn.open) dial(); });
       peer.on('error', e => { if (joinInfo.no) joinInfo.no(e.type === 'peer-unavailable' ? new Error('No game with that code. Check it with the host.') : e); });
       peer.on('disconnected', () => setTimeout(() => { try { !closing && peer.disconnected && !peer.destroyed && peer.reconnect(); } catch {} }, 1500));
@@ -129,9 +130,10 @@ const Net = (() => {
   }
   const request = m => host ? act(myId, m) : conn && send(conn, m);
   const control = {
-    start(mins, area) { if (!host) return; S.area = area || null; S.mins = [3, 5, 10].includes(mins) ? mins : 5; S.score = { red: 0, blue: 0 }; for (const p of S.players) Object.assign(p, { hp: 100, pts: 0, kills: 0, deaths: 0, down: 0, shield: 0 }); S.phase = 'ready'; S.left = 10000; push(); },
+    start(mins, area) { if (!host) return; S.area = area || null; S.mins = mins >= 0 && mins <= 180 ? Math.round(mins) : 5; /* 0 = unlimited */ S.score = { red: 0, blue: 0 }; for (const p of S.players) Object.assign(p, { hp: 100, pts: 0, kills: 0, deaths: 0, down: 0, shield: 0 }); S.phase = 'ready'; S.left = 10000; push(); },
+    end() { if (host && S.phase === 'play') { S.phase = 'over'; S.left = 0; push(); } },
     lobby() { if (host) { S.phase = 'lobby'; push(); } }
   };
   function stop() { closing = true; clearInterval(hostT); try { peer?.destroy(); } catch {} conn = null; }
-  return { create, join, request, control, cb, stop, get me() { return myId; }, get host() { return host; }, get state() { return S; }, get code() { return code; } };
+  return { create, join, request, control, cb, stop, get peer() { return peer; }, get me() { return myId; }, get host() { return host; }, get state() { return S; }, get code() { return code; } };
 })();

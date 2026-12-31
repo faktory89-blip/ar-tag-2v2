@@ -52,9 +52,9 @@ function lobby() {
   const key = JSON.stringify(S.players.map(p => [p.id, p.name, p.team, p.sigs, p.on])); if (key === lobbyKey) return; lobbyKey = key;
   for (const t of ['red', 'blue']) {
     $(t + 'List').replaceChildren(...S.players.filter(p => p.team === t).map(p => {
-      const d = el('div', null, 'pl' + (p.on ? '' : ' off')); d.append(el('span', p.name + (p.id === Net.me ? ' (you)' : '')), el('small', `No. ${p.slot + 1} · ` + (!p.on ? 'offline' : p.sigs.length ? 'shirt scanned' : 'not scanned')));
+      const d = el('div', null, 'pl' + (p.on ? '' : ' off')); d.append(el('span', p.name + (p.id === Net.me ? ' (you)' : '')), el('small', `No. ${p.slot + 1} · ` + (!p.on ? 'offline' : p.sigs.length ? 'scanned' : 'not scanned')));
       if (p.sigs.length) { const w = el('i', null, 'sw'); w.style.background = Vision.swatch(p.sigs[0]); w.title = 'Color the camera saw'; d.children[1].prepend(w); }
-      if (p.id !== Net.me) { const b = el('button', p.sigs.length ? 'Scan again' : 'Scan shirt'); b.onclick = () => openScan(p.id); d.append(b); }
+      if (p.id !== Net.me) { const b = el('button', p.sigs.length ? 'Scan again' : 'Scan player'); b.onclick = () => openScan(p.id); d.append(b); }
       return d;
     }));
     $(t === 'red' ? 'pickRed' : 'pickBlue').disabled = me()?.team === t || S.players.filter(p => p.team === t).length >= 4;
@@ -64,38 +64,40 @@ function lobby() {
   $('lobbyHint').textContent = clash ? `${clash[0].name} and ${clash[1].name} are wearing similar colors, so the camera could mix them up. One of them should change shirts, then get scanned again.`
     : S.players.length < 2 ? 'Everyone else scans the code with their camera app, or types it in.'
     : !n('red') || !n('blue') ? 'Each team needs at least one player.'
-    : todo.length ? `Wear different colored shirts. Still to scan: ${todo.map(p => p.name).join(', ')}. Players who aren't scanned can't be hit unless they wear a marker. One scan counts for every phone.` : 'Ready to play.';
+    : todo.length ? `Any colors work, as long as everyone looks different. Still to scan: ${todo.map(p => p.name).join(', ')}. Players who aren't scanned can't be hit unless they wear a marker. One scan counts for every phone.` : 'Ready to play.';
   $('hostBox').hidden = !Net.host; $('waitHost').hidden = Net.host; $('start').disabled = !n('red') || !n('blue');
 }
 $('pickRed').onclick = () => Net.request({ t: 'team', team: 'red' }); $('pickBlue').onclick = () => Net.request({ t: 'team', team: 'blue' });
 $('start').onclick = async () => {
-  unlock(); const r = +$('area').value; if (!r) return Net.control.start(+$('mins').value);
+  unlock(); const r = +$('area').value; if (!r) return Net.control.start(minutes());
   $('start').disabled = true; $('lobbyMsg').textContent = 'Finding your location…';
   try {
     const p = await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: true, timeout: 12000 }));
-    $('lobbyMsg').textContent = ''; Net.control.start(+$('mins').value, { lat: p.coords.latitude, lng: p.coords.longitude, r });
+    $('lobbyMsg').textContent = ''; Net.control.start(minutes(), { lat: p.coords.latitude, lng: p.coords.longitude, r });
   } catch { $('lobbyMsg').textContent = "Couldn't get your location. Allow it for this site, or pick Inside, no limit."; }
   $('start').disabled = false;
 };
 $('again').onclick = () => { if (Net.host) Net.control.lobby(); };
 
 /* shirt scan */
-function openScan(id) { scanFor = id; $('scanWho').textContent = byId(id).name; $('scanMsg').textContent = 'Stand about 6 feet away with the crosshair on their chest. The inner box turns the color the camera is reading, so check that it looks right.'; $('scanGo').textContent = byId(id).sigs.length ? 'Start over and scan' : 'Scan shirt'; $('scanGo').disabled = false; show('scan'); }
+const READY = "Stand about 10 feet back so the box fits them from head to feet, with nobody else in view. They should be wearing what they'll play in.";
+const TURNS = ['Face the phone', 'Turn sideways, slowly', 'Now their back to the phone', 'Turn to the other side'], SCAN = 12000;
+function openScan(id) { scanFor = id; $('scanWho').textContent = byId(id).name; $('scanMsg').textContent = READY; $('scanGo').textContent = byId(id).sigs.length ? 'Scan again' : 'Start body scan'; $('scanGo').disabled = false; $('scanBar').firstChild.style.width = '0'; show('scan'); }
 $('scanBack').onclick = () => { scanning = false; show('lobby'); lobbyKey = ''; lobby(); };
 $('scanGo').onclick = async () => {
   if (!Vision.ready) return $('scanMsg').textContent = 'Still loading the player finder. Give it a few seconds.';
-  scanning = true; $('scanGo').disabled = true; $('scanMsg').textContent = 'Hold still…';
-  const got = [], end = performance.now() + 4000; let prev;
-  while (scanning && got.length < 6 && performance.now() < end) {
-    await new Promise(r => setTimeout(r, 120)); const v = Vision.aimed(seen); if (v?.raw && v.raw !== prev) { got.push(v.raw); prev = v.raw; }
+  unlock(); scanning = true; $('scanGo').disabled = true; const id = scanFor, got = [], t0 = performance.now(); let prev, turn = -1;
+  while (scanning && performance.now() - t0 < SCAN) {
+    await new Promise(r => setTimeout(r, 90)); const el = performance.now() - t0, q = Math.min(3, Math.floor(el / SCAN * 4)), v = Vision.aimed(seen);
+    if (q !== turn) { turn = q; $('scanMsg').textContent = TURNS[q]; if (q) { sfx.beep(); buzz(30); } }
+    $('scanBar').firstChild.style.width = el / SCAN * 100 + '%';
+    if (v?.raw && v.raw !== prev) { got.push(v.raw); prev = v.raw; }
   }
-  if (!scanning) return; scanning = false; $('scanGo').disabled = false;
-  if (got.length < 3) return $('scanMsg').textContent = "Couldn't lock on. Step back, get their head and hips in view, and try again.";
-  const avg = got[0].map((_, i) => +(got.reduce((a, s) => a + s[i], 0) / got.length).toFixed(3));
-  if (got.some(s => Vision.match(s, [avg]) < .85)) return $('scanMsg').textContent = 'The color kept changing. Hold the box on their shirt, away from jackets, hair and hands, and try again.';
-  if ($('scanGo').textContent.startsWith('Start over')) Net.request({ t: 'clearsig', id: scanFor });
-  Net.request({ t: 'sig', id: scanFor, sigs: [avg] }); sfx.hit(); buzz(40);
-  $('scanGo').textContent = 'Add another angle'; $('scanMsg').textContent = 'Got it. If the back of the shirt looks different, have them turn around and add that too.';
+  if (!scanning) return; scanning = false; $('scanGo').disabled = false; $('scanGo').textContent = 'Scan again';
+  const looks = Vision.summarize(got);
+  if (!looks) return $('scanMsg').textContent = "Couldn't get a clear look. Try brighter light, keep the crosshair on them the whole time, and step back until their feet show.";
+  Net.request({ t: 'sig', id, sigs: looks }); sfx.out(); buzz(60);
+  $('scanMsg').textContent = looks.some(Vision.hasLegs) ? 'Full body saved. Check that the inner boxes match their clothes, then go back.' : "Saved, but their legs weren't in view. It'll work better if you step back and scan again.";
 };
 
 /* markers */
@@ -127,7 +129,7 @@ function render() {
     lastPhase = ph;
   }
   if (ph === 'lobby') lobby();
-  markGun(); track(); board();
+  markGun(); track(); board(); Voice.sync(); if (Voice.on) drawVoice();
 }
 function results() {
   const { red, blue } = S.score; $('winText').textContent = red === blue ? 'Draw' : red > blue ? 'Red wins' : 'Blue wins'; $('finalScore').textContent = `Red ${red}, Blue ${blue}`;
@@ -166,6 +168,19 @@ const markGun = () => { for (const b of document.querySelectorAll('[data-gun]'))
 $('swap').onclick = () => { if (me()?.gun === 'pistol') return; side = !side; reloading = 0; window.Weapon3D?.cancel(); aimDown(false); sfx.swap(); };
 $('scope').onclick = () => { if (!reloading) aimDown(!scoped); };
 
+/* team voice */
+async function voice() {
+  if (Voice.on) return Voice.stop();
+  try { unlock(); await Voice.start(); } catch (e) { const t = e.name === 'NotAllowedError' ? 'Microphone access is off. Allow it for this site, then try again.' : "Couldn't start the microphone."; $('voiceMsg').textContent = t; if (screen === 'game') say(t, 3000); }
+}
+function drawVoice() {
+  const names = Voice.linked.map(id => byId(id)?.name).filter(Boolean); $('voice').textContent = Voice.on ? 'Turn off team voice' : 'Turn on team voice';
+  if (Voice.on) $('voiceMsg').textContent = names.length ? `Connected to ${names.join(', ')}.` : 'Your mic is on. Waiting for a teammate to turn theirs on.';
+  $('mic').textContent = !Voice.on ? 'Voice' : Voice.muted ? 'Muted' : 'Mic on'; $('mic').className = !Voice.on ? '' : Voice.muted ? 'muted' : 'live';
+  const who = S?.players.filter(p => Voice.talking(p.id)).map(p => p.name) || []; $('talk').textContent = who.length ? `${who.join(', ')} talking` : '';
+}
+Voice.onchange(drawVoice); $('voice').onclick = voice; $('mic').onclick = () => Voice.on ? Voice.mute() : voice();
+
 /* sound settings, kept on this phone */
 const saved = (k, d) => { try { return localStorage['artag_' + k] ?? d; } catch { return d; } }, keep = (k, v) => { try { localStorage['artag_' + k] = v; } catch {} };
 let musicOn = saved('music', '1') === '1'; $('musicVol').value = saved('vol', 50); $('gunSound').value = saved('style', 'real'); Sound.style = $('gunSound').value;
@@ -185,8 +200,12 @@ function track() {
   if (S.area && watch === null && navigator.geolocation) watch = navigator.geolocation.watchPosition(p => { spot = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy * 3.28 }; }, e => { if (e.code !== 1) return; spot = null; say('Location is off, so this phone has no area warning', 4000); }, { enableHighAccuracy: true, maximumAge: 2000 });
   if (!S.area && watch !== null) { navigator.geolocation.clearWatch(watch); watch = spot = null; }
 }
+const minutes = () => $('mins').value === 'custom' ? Math.max(1, Math.min(180, Math.round(+$('customMins').value) || 5)) : +$('mins').value;
+$('mins').onchange = e => { $('customRow').hidden = e.target.value !== 'custom'; $('openHint').hidden = e.target.value !== '0'; };
+$('customMins').onchange = e => { e.target.value = minutes(); };
+let ending = 0; $('end').onclick = () => { if (performance.now() - ending < 6000) { ending = 0; $('end').textContent = 'End match'; return Net.control.end(); } ending = performance.now(); $('end').textContent = 'Tap again to end it'; setTimeout(() => $('end').textContent = 'End match', 6000); };
 $('area').onchange = e => { $('areaHint').hidden = e.target.value === '0'; };
-function board() { $('table').replaceChildren(...['red', 'blue'].map(t => { const d = el('div', null, t); d.append(el('b', `${sign[t]} ${t === 'red' ? 'Red' : 'Blue'} ${S.score[t]}`), ...S.players.filter(p => p.team === t).sort((a, b) => b.pts - a.pts).map(p => el('span', `${p.name}  ${p.pts}`))); return d; })); }
+function board() { $('end').hidden = !Net.host || S.phase !== 'play'; $('tableRows').replaceChildren(...['red', 'blue'].map(t => { const d = el('div', null, t); d.append(el('b', `${sign[t]} ${t === 'red' ? 'Red' : 'Blue'} ${S.score[t]}`), ...S.players.filter(p => p.team === t).sort((a, b) => b.pts - a.pts).map(p => el('span', `${p.name}  ${p.pts}`))); return d; })); }
 $('board').onclick = () => $('table').classList.toggle('on');
 
 const F = $('fire');
@@ -206,9 +225,9 @@ function frame() {
     if (p.down > 0 && !wasDown) { holding = false; aimDown(false); } if (!p.down && wasDown) fresh(); wasDown = p.down > 0;
     outside = !!(S.area && spot && spot.acc < 150 && feet(S.area, spot) - spot.acc * .5 > S.area.r); $('oob').classList.toggle('on', outside);
     if (holding) shoot();
-    const run = S.phase === 'ready' || S.phase === 'play' ? now - leftAt : 0, sec = Math.max(0, Math.ceil((S.left - run) / 1000));
+    const run = S.phase === 'ready' || S.phase === 'play' ? now - leftAt : 0, free = S.phase === 'play' && !S.mins, sec = free ? Math.floor((S.left + run) / 1000) : Math.max(0, Math.ceil((S.left - run) / 1000));
     put('clock', S.phase === 'ready' ? '–:––' : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`);
-    put('sRed', `▲ ${S.score.red}`); put('sBlue', `● ${S.score.blue}`); put('hpNum', String(p.hp)); $('hpBar').style.width = p.hp + '%'; put('ammo', reloading ? '…' : String(left())); put('gunName', gun().name.split(' ').pop().replace(/^./, c => c.toUpperCase())); put('myPts', `You ${p.pts}`); $('swap').disabled = p.gun === 'pistol'; $('scope').hidden = !gun().zoom; Sound.heat = S.phase === 'play' && sec <= 60;
+    put('sRed', `▲ ${S.score.red}`); put('sBlue', `● ${S.score.blue}`); put('hpNum', String(p.hp)); $('hpBar').style.width = p.hp + '%'; put('ammo', reloading ? '…' : String(left())); put('gunName', gun().name.split(' ').pop().replace(/^./, c => c.toUpperCase())); put('myPts', `You ${p.pts}`); $('swap').disabled = p.gun === 'pistol'; $('scope').hidden = !gun().zoom; Sound.heat = S.phase === 'play' && !free && sec <= 60;
     const down = p.down > 0, n = down ? Math.max(0, Math.ceil((p.down - run) / 1000)) : sec; $('down').classList.toggle('on', S.phase === 'ready' || down);
     if (S.phase === 'ready' || down) {
       put('downTitle', down ? "You're out" : `You're ${p.team}`); put('downText', down ? 'Lower your phone and walk away from the fight. Back in:' : 'Spread out and look around you. Starting in:'); put('downNum', String(n));
@@ -226,11 +245,11 @@ function draw(now, p) {
   const target = Vision.aimed(seen); g.lineCap = g.lineJoin = 'round'; g.textAlign = 'center';
   for (const s of seen) {
     const o = screen === 'game' ? s.player : null, col = o ? css[o.team] : '#f4f6f2'; let tx, ty;
-    if (s.pt) {
-      const q = s.pt, b = s.frame, x0 = X(b.x0), x1 = X(b.x1), y0 = Y(b.y0), y1 = Y(b.y1), c = Math.min(26, (x1 - x0) * .28, (y1 - y0) * .2);
+    if (s.frame) {
+      const b = s.frame, x0 = X(b.x0), x1 = X(b.x1), y0 = Y(b.y0), y1 = Y(b.y1), c = Math.min(26, (x1 - x0) * .28, (y1 - y0) * .2);
       const corners = () => { g.beginPath(); for (const [x, y, dx, dy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x1, y1, -1, -1], [x0, y1, 1, -1]]) { g.moveTo(x + dx * c, y); g.lineTo(x, y); g.lineTo(x, y + dy * c); } g.stroke(); };
-      g.globalAlpha = o?.down > 0 || (screen === 'game' && !o) ? .35 : 1; g.strokeStyle = '#14171a'; g.lineWidth = s === target && o ? 7 : 5; corners(); g.strokeStyle = col; g.lineWidth = s === target && o ? 4 : 2.5; corners(); g.globalAlpha = 1;
-      const r = screen === 'scan' && Vision.patch(q); if (r) { g.strokeStyle = s.raw ? Vision.swatch(s.raw) : '#fff'; g.lineWidth = 5; g.strokeRect(X(r.x0), Y(r.y0), (r.x1 - r.x0) * k, (r.y1 - r.y0) * k); g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.strokeRect(X(r.x0) - 4, Y(r.y0) - 4, (r.x1 - r.x0) * k + 8, (r.y1 - r.y0) * k + 8); }
+      g.globalAlpha = o?.down > 0 || (screen === 'game' && !o) || !s.live ? .35 : 1; g.strokeStyle = '#14171a'; g.lineWidth = s === target && o ? 7 : 5; corners(); g.strokeStyle = col; g.lineWidth = s === target && o ? 4 : 2.5; corners(); g.globalAlpha = 1;
+      if (screen === 'scan' && s.raw) [[[s.patch], s.raw.slice(0, 16)], [s.legs, s.raw.slice(16)]].forEach(([rs, sig]) => { for (const r of rs) { g.strokeStyle = '#fff'; g.lineWidth = 6; g.strokeRect(X(r.x0), Y(r.y0), (r.x1 - r.x0) * k, (r.y1 - r.y0) * k); g.strokeStyle = Vision.swatch(sig); g.lineWidth = 3.5; g.strokeRect(X(r.x0), Y(r.y0), (r.x1 - r.x0) * k, (r.y1 - r.y0) * k); } });
       tx = (x0 + x1) / 2; ty = y0 - 14;
     } else { tx = X(s.box.cx); ty = Y(s.box.cy) - s.box.size * k * 2.2; }
     if (o) {
