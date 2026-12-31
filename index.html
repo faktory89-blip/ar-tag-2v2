@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#14171a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>AR Tag 2v2</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="hud"></canvas>
+
+<main id="home" class="screen on">
+  <h1>AR Tag <b>2v2</b></h1>
+  <p class="lead">Your phone is the blaster. The real world is the map.</p>
+  <label for="name">Your name</label>
+  <input id="name" maxlength="12" autocomplete="off" placeholder="Name">
+  <button id="create" class="big">Create a game</button>
+  <div class="or">or join one</div>
+  <div class="row"><input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="CODE" aria-label="Game code"><button id="join">Join</button></div>
+  <p id="homeMsg" class="msg" role="status"></p>
+  <p class="safe"><b>Play safe.</b> Use a yard, gym or house you have permission to use. Walk, look up often, stay away from roads and stairs, and don't play around people who aren't in the game.</p>
+</main>
+
+<main id="lobby" class="screen">
+  <div class="codebar"><div><small>Game code</small><strong id="lobbyCode"></strong></div><div id="qr"></div></div>
+  <div class="teams">
+    <section class="red"><h2>▲ Red</h2><div id="redList"></div><button id="pickRed">Join red</button></section>
+    <section class="blue"><h2>● Blue</h2><div id="blueList"></div><button id="pickBlue">Join blue</button></section>
+  </div>
+  <p id="lobbyHint" class="hint"></p>
+  <div id="hostBox" hidden>
+    <div class="row"><label for="area">Play area</label><select id="area"><option value="0">Inside, no limit</option><option value="100">Outside, 100 ft</option><option value="200">Outside, 200 ft</option><option value="400">Outside, 400 ft</option></select></div>
+    <p id="areaHint" class="hint" hidden>The area is a circle around where you stand when you press Start, so pick a spot well away from traffic. Keep everyone in that circle and off other people's property.</p>
+    <div class="row"><label for="mins">Match length</label><select id="mins"><option value="3">3 min</option><option value="5" selected>5 min</option><option value="10">10 min</option></select></div>
+    <button id="start" class="big">Start match</button>
+  </div>
+  <p id="waitHost" class="hint" hidden>Waiting for the host to start.</p>
+  <h2>Your weapon</h2>
+  <div id="guns" class="guns"></div>
+  <p class="hint">Everyone also carries a pistol. You can change weapons while you're out.</p>
+  <h2>Your sound</h2>
+  <div class="row"><label for="gunSound">Weapon sounds</label><select id="gunSound"><option value="real">Realistic</option><option value="toy">Toy blaster</option></select></div>
+  <p class="hint">Outside, use earbuds in one ear or the toy sounds. Realistic gunfire from a phone can scare neighbors.</p>
+  <div class="row"><label for="musicVol">Music volume</label><input id="musicVol" type="range" min="0" max="100" value="50"></div>
+  <div class="row"><button id="hear">Play music</button><button id="pick">Use my own song</button><input id="song" type="file" accept="audio/*" hidden></div>
+  <p id="songMsg" class="hint"></p>
+  <button id="showMarkers" class="link">Print player markers (optional)</button>
+  <p id="lobbyMsg" class="msg" role="status"></p>
+</main>
+
+<div id="scan" class="over">
+  <div class="top"><button id="scanBack">Back</button><span id="scanWho"></span></div>
+  <div class="bottom"><p id="scanMsg"></p><button id="scanGo" class="big">Scan shirt</button></div>
+</div>
+
+<div id="game" class="over">
+  <div class="top score"><span id="sRed" class="red"></span><span id="clock"></span><span id="sBlue" class="blue"></span></div>
+  <div class="mine"><button id="mute" aria-label="Music on or off">♪</button><div id="myPts"></div><button id="board" aria-label="Show everyone's points">Points</button></div>
+  <div id="table"></div>
+  <div id="oob">Outside the play area. Head back to shoot.</div>
+  <div id="feed" aria-live="polite"></div>
+  <div id="note"></div>
+  <div class="bottom gamebar">
+    <div class="hp"><small>Health</small><div><i id="hpBar"></i></div><b id="hpNum"></b></div>
+    <button id="swap"><b id="gunName"></b><small>Switch</small></button>
+    <button id="reload"><b id="ammo"></b><small>Reload</small></button>
+    <button id="scope">Scope</button>
+    <button id="fire">FIRE</button>
+  </div>
+  <div id="down"><h2 id="downTitle"></h2><p id="downText"></p><strong id="downNum"></strong><div id="guns2" class="guns"></div></div>
+</div>
+
+<main id="results" class="screen">
+  <h1 id="winText"></h1><p id="finalScore" class="lead"></p>
+  <table><thead><tr><th>Player</th><th>Points</th><th>Tags</th><th>Outs</th></tr></thead><tbody id="resRows"></tbody></table>
+  <button id="again" class="big">Back to lobby</button>
+</main>
+
+<main id="markers" class="screen">
+  <div class="noprint"><button id="mkBack">Back</button> <button id="mkPrint">Print</button>
+  <p>Each player gets two of the same number, one on the chest and one on the back. Print them full page and keep them flat. Your number is next to your name in the lobby.</p></div>
+  <div id="mkPages"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/js-aruco2@2.0.0/src/cv.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/js-aruco2@2.0.0/src/aruco.js"></script>
+<script src="weapons.js"></script>
+<script src="audio.js"></script>
+<script src="vision.js"></script>
+<script src="net.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
