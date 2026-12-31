@@ -7,7 +7,7 @@ const Vision = (() => {
   const mk = () => { const c = document.createElement('canvas'); return [c, c.getContext('2d', { willReadFrequently: true })]; };
   const [crop, cctx] = mk(), [tiny, tctx] = mk(), [mark, mctx] = mk();
   tiny.width = tiny.height = 24;
-  let pose, detector, people = { wide: [], zoom: [] }, stamp = { wide: 0, zoom: 0 }, seenMarks = [], step = 0, busyUntil = 0, zoom = 1;
+  let pose, detector, tracks = [], pace = 60, lastPass = 0, seenMarks = [], step = 0, busyUntil = 0, zoom = 1;
 
   async function camera() {
     if (video.srcObject && video.srcObject.getTracks().some(t => t.readyState === 'live')) return;
@@ -19,7 +19,7 @@ const Vision = (() => {
     return loading ||= (async () => {
       const { PoseLandmarker, FilesetResolver } = await import(`${CDN}/vision_bundle.mjs`);
       const files = await FilesetResolver.forVisionTasks(`${CDN}/wasm`);
-      const make = delegate => PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'IMAGE', numPoses: 4, minPoseDetectionConfidence: .45, minPosePresenceConfidence: .45 });
+      const make = delegate => PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'IMAGE', numPoses: 4, minPoseDetectionConfidence: .45, minPosePresenceConfidence: .5 });
       if (new URLSearchParams(location.search).has('cpu')) pose = await make('CPU');
       else { try { pose = await make('GPU'); } catch (e) { console.warn('GPU failed, using CPU', e); pose = await make('CPU'); } }
       detector = new AR.Detector({ dictionaryName: 'ARUCO_MIP_36h12', maxHammingDistance: 3 });
@@ -27,11 +27,11 @@ const Vision = (() => {
   }
 
   // The model shrinks its input to a small square, so far-off players vanish.
-  // Every other pass looks only at the middle of the picture, which works like a zoom.
+  // So the passes take turns: the whole picture, then the middle, then a tighter middle, which works like zooming in.
   function region(kind) {
     const w = video.videoWidth, h = video.videoHeight;
     if (kind === 'wide') return { x: 0, y: 0, w, h };
-    const s = Math.min(Math.max(w, h) * .38 / Math.sqrt(zoom), w, h);
+    const s = Math.min(Math.max(w, h) * (kind === 'far' ? .23 : .4) / Math.sqrt(zoom), w, h);
     return { x: (w - s) / 2, y: (h - s) / 2, w: s, h: s };
   }
   function findPeople(kind) {
@@ -39,12 +39,36 @@ const Vision = (() => {
     crop.width = Math.round(r.w * k); crop.height = Math.round(r.h * k);
     cctx.drawImage(video, r.x, r.y, r.w, r.h, 0, 0, crop.width, crop.height);
     const out = pose.detect(crop);
-    people[kind] = out.landmarks.map(l => {
-      const pt = l.map(p => ({ x: r.x + p.x * r.w, y: r.y + p.y * r.h }));
-      const person = { pt }; person.sig = shirt(pt); return person;
-    });
-    out.close?.();
-    stamp[kind] = performance.now();
+    const found = out.landmarks.map(l => l.map(p => ({ x: r.x + p.x * r.w, y: r.y + p.y * r.h, v: p.visibility ?? 1 }))).filter(real);
+    out.close?.(); follow(found);
+  }
+  // Reject shapes that aren't a believable upright person, such as a coat on a chair
+  function real(q) {
+    const top = mid(q[11], q[12]), hip = mid(q[23], q[24]), len = Math.hypot(hip.x - top.x, hip.y - top.y), wid = Math.hypot(q[11].x - q[12].x, q[11].y - q[12].y);
+    return Math.min(q[11].v, q[12].v) > .5 && hip.y > top.y && q[0].y < top.y && len > 18 && wid < len * 1.7;
+  }
+  // Follow each person from one pass to the next, so the box glides instead of jumping between the two views
+  // How long to keep a box after last seeing the person: about one and a half rounds of the four passes
+  const life = () => Math.max(500, Math.min(1300, pace * 6));
+  function follow(found) {
+    const now = performance.now(), taken = new Set(); tracks = tracks.filter(t => now - t.seen < life() + 300);
+    for (const pt of found) {
+      const c = mid(pt[11], pt[24]), len = Math.hypot(pt[11].x - pt[23].x, pt[11].y - pt[23].y), raw = shirt(pt); let t = null, best = len * .9;
+      for (const o of tracks) { const m = mid(o.pt[11], o.pt[24]), d = Math.hypot(m.x - c.x, m.y - c.y); if (!taken.has(o) && d < best) { best = d; t = o; } }
+      if (!t) { t = { pt, raw, sig: raw, hits: 0 }; tracks.push(t); }
+      else {
+        const k = best > len * .35 ? .85 : .5; // catch up fast when they're moving, smooth out jitter when they aren't
+        t.pt = pt.map((p, i) => ({ x: t.pt[i].x + (p.x - t.pt[i].x) * k, y: t.pt[i].y + (p.y - t.pt[i].y) * k, v: p.v }));
+        t.raw = raw; if (raw) t.sig = t.sig && like(raw, t.sig) > .5 ? t.sig.map((s, i) => s + (raw[i] - s) * .4) : raw;
+      }
+      const b = bounds(t.pt), was = t.box; t.box = was ? Object.fromEntries(Object.keys(b).map(k => [k, was[k] + (b[k] - was[k]) * (best > len * .35 ? .7 : .25)])) : b;
+      t.seen = now; t.hits++; taken.add(t);
+    }
+  }
+  // Box around the parts of the body the camera can really see
+  function bounds(q) {
+    const len = Math.hypot(q[11].x - q[23].x, q[11].y - q[23].y), on = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28].filter(i => q[i].v > .5).map(i => q[i]), xs = on.map(p => p.x), ys = on.map(p => p.y), m = len * .16;
+    return { x0: Math.min(...xs) - m, x1: Math.max(...xs) + m, y0: Math.min(q[0].y - len * .32, ...ys), y1: Math.max(...ys) + m * .6 };
   }
   function findMarks() {
     // Take turns: a big area for close markers, then a small one enlarged 3x for far ones.
@@ -60,19 +84,22 @@ const Vision = (() => {
   function tick() {
     const now = performance.now();
     if (!pose || video.readyState < 2 || !video.videoWidth || now < busyUntil) return;
-    const t = now; step++;
-    try { step % 4 === 3 ? findMarks() : findPeople(step % 2 ? 'zoom' : 'wide'); } catch (e) { console.warn(e); }
+    const t = now; if (lastPass) pace += (Math.min(400, now - lastPass) - pace) * .15; lastPass = now; step++;
+    try { step % 4 === 3 ? findMarks() : findPeople(['wide', 'zoom', 'far'][step % 4]); } catch (e) { console.warn(e); }
     busyUntil = performance.now() + Math.max(12, (performance.now() - t) * .35); // leave the phone some breathing room
   }
 
   // Shirt signature: 12 hue buckets for colour plus 4 for black-to-white.
   const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-  function shirt(pt) {
+  function patch(pt) { // the part of the shirt whose color is read
     const top = mid(pt[11], pt[12]), hip = mid(pt[23], pt[24]);
     const len = Math.hypot(hip.x - top.x, hip.y - top.y), wid = Math.max(Math.hypot(pt[11].x - pt[12].x, pt[11].y - pt[12].y) * .6, len * .28);
     const x0 = Math.max(0, top.x - wid / 2), x1 = Math.min(video.videoWidth, top.x + wid / 2);
-    const y0 = Math.max(0, top.y + len * .15), y1 = Math.min(video.videoHeight, top.y + len * .75);
-    if (x1 - x0 < 6 || y1 - y0 < 6) return null;
+    const y0 = Math.max(0, top.y + len * .28), y1 = Math.min(video.videoHeight, top.y + len * .82);
+    return x1 - x0 < 6 || y1 - y0 < 6 ? null : { x0, x1, y0, y1 };
+  }
+  function shirt(pt) {
+    const r = patch(pt); if (!r) return null; const { x0, x1, y0, y1 } = r;
     tctx.drawImage(video, x0, y0, x1 - x0, y1 - y0, 0, 0, 24, 24);
     const d = tctx.getImageData(0, 0, 24, 24).data, hist = new Array(16).fill(0);
     for (let i = 0; i < d.length; i += 4) {
@@ -88,22 +115,25 @@ const Vision = (() => {
     }
     const sum = hist.reduce((a, b) => a + b, 0); return hist.map(v => +(v / sum).toFixed(3));
   }
-  const like = (a, b) => a.reduce((s, v, i) => s + Math.sqrt(v * b[i]), 0);
+  function swatch(s) { // the strongest color in a signature, for showing on screen
+    const i = s.indexOf(Math.max(...s)); return i < 12 ? `hsl(${i * 30} 75% 48%)` : `hsl(0 0% ${[8, 36, 66, 96][i - 12]}%)`;
+  }
+  // 1 = same color mix, 0 = nothing in common. Big color areas count most, so logos, shadows and hair matter little.
+  // Let each bucket spill a little into its neighbours, so a shirt still matches when another phone sees it slightly warmer or cooler
+  const soft = s => s.map((v, i) => i < 12 ? v + .35 * (s[(i + 11) % 12] + s[(i + 1) % 12]) : v + .17 * ((i > 12 ? s[i - 1] : 0) + (s[i + 1] || 0)));
+  const like = (p, q) => { const a = soft(p), b = soft(q); let d = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i]; } return d / (Math.sqrt(x * y) || 1); };
   const match = (sig, sigs) => Math.max(...sigs.map(s => like(sig, s)));
 
-  // others: every player except me. Returns { player } or { unclear: true }.
-  function identify(sig, others, myTeam) {
-    if (others.length === 1) return { player: others[0] };
-    const known = others.filter(p => p.sigs.length), blank = others.filter(p => !p.sigs.length);
-    if (sig && known.length) {
-      const r = known.map(p => [match(sig, p.sigs), p]).sort((a, b) => b[0] - a[0]);
-      if (r[0][0] >= .6) {
-        // Two enemies who look alike: pick the closer match. Enemy vs teammate: don't guess.
-        if (r[1] && r[0][0] - r[1][0] < .05 && (r[0][1].team === myTeam) !== (r[1][1].team === myTeam)) return { unclear: true };
-        return { player: r[0][1] };
-      }
-    }
-    return blank.length === 1 ? { player: blank[0] } : { unclear: true };
+  // Whose shirt is this? `others` is every player except me. A shirt that matches nobody is a stranger,
+  // even when there's only one other player. Players who haven't been scanned can only be hit by marker.
+  const MATCH = .76, EDGE = .06;
+  function identify(sig, others, myTeam, prev) {
+    if (!sig) return { unclear: true };
+    const r = others.filter(p => p.sigs.length).map(p => [match(sig, p.sigs) + (p.id === prev ? .04 : 0), p]).sort((a, b) => b[0] - a[0]); // small bonus stops the name flickering
+    if (!r.length || r[0][0] < MATCH) return { unclear: true };
+    // Two enemies who look alike: pick the closer match. Enemy vs teammate: don't guess.
+    if (r[1] && r[0][0] - r[1][0] < EDGE && (r[0][1].team === myTeam) !== (r[1][1].team === myTeam)) return { unclear: true };
+    return { player: r[0][1] };
   }
   function inside(p, poly) {
     let hit = false;
@@ -125,14 +155,13 @@ const Vision = (() => {
   }
   const ms0 = now => { const out = []; for (const s of seenMarks) if (s && now - s.at < 700) for (const m of s.marks) if (!out.some(o => o.slot === m.slot)) out.push(m); return out; };
   function visible(others, myTeam) {
-    const now = performance.now(), fresh = k => now - stamp[k] < 450 ? people[k] : [];
-    const ms = ms0(now), list = [...fresh('zoom')];
-    for (const p of fresh('wide')) { const c = mid(p.pt[11], p.pt[24]); if (!list.some(o => bodyHit(c, o.pt))) list.push(p); }
+    const now = performance.now(), ms = ms0(now), list = tracks.filter(t => (t.hits > 1 || pace > 130) && now - t.seen < life());
     const used = new Set();
     const out = list.map(p => {
       const m = ms.find(m => bodyHit({ x: m.cx, y: m.cy }, p.pt)), who = m && others.find(o => o.slot === m.slot);
       if (m) used.add(m);
-      return { ...p, ...(who ? { player: who } : identify(p.sig, others, myTeam)) };
+      const id = who ? { player: who } : identify(p.sig, others, myTeam, p.pid); p.pid = id.player?.id;
+      return { pt: p.pt, frame: p.box, raw: p.raw, sig: p.sig, ...id };
     });
     // A marker can be read even when the body isn't found, such as from behind.
     for (const m of ms) if (!used.has(m)) { const who = others.find(o => o.slot === m.slot); if (who) out.push({ box: m, player: who }); }
@@ -149,5 +178,5 @@ const Vision = (() => {
   function aimed(list, c = centre()) {
     return list.find(v => v.pt ? bodyHit(c, v.pt) : Math.abs(c.x - v.box.cx) < v.box.size * 1.4 && c.y > v.box.cy - v.box.size * 2.2 && c.y < v.box.cy + v.box.size * 3.5);
   }
-  return { camera, load, tick, visible, aimed, match, metres, headshot, off, focal, video, set zoom(z) { zoom = z; }, get zoom() { return zoom; }, get ready() { return !!pose; } };
+  return { camera, load, tick, visible, aimed, match, patch, swatch, metres, headshot, off, focal, video, set zoom(z) { zoom = z; }, get zoom() { return zoom; }, get ready() { return !!pose; } };
 })();

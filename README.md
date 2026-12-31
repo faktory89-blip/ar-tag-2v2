@@ -6,7 +6,7 @@ Browser laser tag for iPhone and Android. Your phone's camera is the scope and r
 
 1. Open the page in Safari or Chrome. One person taps **Create a game**.
 2. Everyone else scans the QR code or types the 4-letter code, then picks a team.
-3. Wear different colored shirts. Scan each player's shirt once; every phone gets it.
+3. Wear different colored shirts. Scan each player once; every phone gets it. The inner box shows the color being read. Anyone whose shirt does not match a scanned player is ignored.
 4. Pick a weapon, then the host starts the match. At zero health you're out for 6 seconds.
 
 Each point of damage is worth 1 point, and tagging someone out adds 50. The team with the most points wins.

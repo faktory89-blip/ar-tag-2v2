@@ -53,17 +53,18 @@ function lobby() {
   for (const t of ['red', 'blue']) {
     $(t + 'List').replaceChildren(...S.players.filter(p => p.team === t).map(p => {
       const d = el('div', null, 'pl' + (p.on ? '' : ' off')); d.append(el('span', p.name + (p.id === Net.me ? ' (you)' : '')), el('small', `No. ${p.slot + 1} · ` + (!p.on ? 'offline' : p.sigs.length ? 'shirt scanned' : 'not scanned')));
+      if (p.sigs.length) { const w = el('i', null, 'sw'); w.style.background = Vision.swatch(p.sigs[0]); w.title = 'Color the camera saw'; d.children[1].prepend(w); }
       if (p.id !== Net.me) { const b = el('button', p.sigs.length ? 'Scan again' : 'Scan shirt'); b.onclick = () => openScan(p.id); d.append(b); }
       return d;
     }));
     $(t === 'red' ? 'pickRed' : 'pickBlue').disabled = me()?.team === t || S.players.filter(p => p.team === t).length >= 4;
   }
   const todo = S.players.filter(p => !p.sigs.length), n = t => S.players.filter(p => p.team === t).length; let clash;
-  for (const a of S.players) for (const b of S.players) if (a.id < b.id && a.team !== b.team && a.sigs.length && b.sigs.length && Math.max(...a.sigs.map(s => Vision.match(s, b.sigs))) > .9) clash = [a, b];
-  $('lobbyHint').textContent = clash ? `${clash[0].name} and ${clash[1].name} look alike to the camera. One of them should change shirts, then get scanned again.`
+  for (const a of S.players) for (const b of S.players) if (a.id < b.id && a.team !== b.team && a.sigs.length && b.sigs.length && Math.max(...a.sigs.map(s => Vision.match(s, b.sigs))) > .7) clash = [a, b];
+  $('lobbyHint').textContent = clash ? `${clash[0].name} and ${clash[1].name} are wearing similar colors, so the camera could mix them up. One of them should change shirts, then get scanned again.`
     : S.players.length < 2 ? 'Everyone else scans the code with their camera app, or types it in.'
     : !n('red') || !n('blue') ? 'Each team needs at least one player.'
-    : S.players.length > 2 && todo.length ? `Wear different colored shirts. Still to scan: ${todo.map(p => p.name).join(', ')}. One scan by anyone counts for every phone.` : 'Ready to play.';
+    : todo.length ? `Wear different colored shirts. Still to scan: ${todo.map(p => p.name).join(', ')}. Players who aren't scanned can't be hit unless they wear a marker. One scan counts for every phone.` : 'Ready to play.';
   $('hostBox').hidden = !Net.host; $('waitHost').hidden = Net.host; $('start').disabled = !n('red') || !n('blue');
 }
 $('pickRed').onclick = () => Net.request({ t: 'team', team: 'red' }); $('pickBlue').onclick = () => Net.request({ t: 'team', team: 'blue' });
@@ -79,18 +80,19 @@ $('start').onclick = async () => {
 $('again').onclick = () => { if (Net.host) Net.control.lobby(); };
 
 /* shirt scan */
-function openScan(id) { scanFor = id; $('scanWho').textContent = byId(id).name; $('scanMsg').textContent = 'Stand about 6 feet away with their whole shirt in view and the crosshair on their chest.'; $('scanGo').textContent = byId(id).sigs.length ? 'Start over and scan' : 'Scan shirt'; $('scanGo').disabled = false; show('scan'); }
+function openScan(id) { scanFor = id; $('scanWho').textContent = byId(id).name; $('scanMsg').textContent = 'Stand about 6 feet away with the crosshair on their chest. The inner box turns the color the camera is reading, so check that it looks right.'; $('scanGo').textContent = byId(id).sigs.length ? 'Start over and scan' : 'Scan shirt'; $('scanGo').disabled = false; show('scan'); }
 $('scanBack').onclick = () => { scanning = false; show('lobby'); lobbyKey = ''; lobby(); };
 $('scanGo').onclick = async () => {
   if (!Vision.ready) return $('scanMsg').textContent = 'Still loading the player finder. Give it a few seconds.';
   scanning = true; $('scanGo').disabled = true; $('scanMsg').textContent = 'Hold still…';
   const got = [], end = performance.now() + 4000; let prev;
   while (scanning && got.length < 6 && performance.now() < end) {
-    await new Promise(r => setTimeout(r, 120)); const v = Vision.aimed(seen); if (v?.sig && v.sig !== prev) { got.push(v.sig); prev = v.sig; }
+    await new Promise(r => setTimeout(r, 120)); const v = Vision.aimed(seen); if (v?.raw && v.raw !== prev) { got.push(v.raw); prev = v.raw; }
   }
   if (!scanning) return; scanning = false; $('scanGo').disabled = false;
   if (got.length < 3) return $('scanMsg').textContent = "Couldn't lock on. Step back, get their head and hips in view, and try again.";
   const avg = got[0].map((_, i) => +(got.reduce((a, s) => a + s[i], 0) / got.length).toFixed(3));
+  if (got.some(s => Vision.match(s, [avg]) < .85)) return $('scanMsg').textContent = 'The color kept changing. Hold the box on their shirt, away from jackets, hair and hands, and try again.';
   if ($('scanGo').textContent.startsWith('Start over')) Net.request({ t: 'clearsig', id: scanFor });
   Net.request({ t: 'sig', id: scanFor, sigs: [avg] }); sfx.hit(); buzz(40);
   $('scanGo').textContent = 'Add another angle'; $('scanMsg').textContent = 'Got it. If the back of the shirt looks different, have them turn around and add that too.';
@@ -149,7 +151,7 @@ function shoot() {
   const list = Vision.visible(others(), p.team), got = new Map(); let miss = '';
   for (let i = 0; i < w.pellets; i++) {
     const a = Math.random() * 7, r = Math.sqrt(Math.random()) * wide, c = Vision.off(Math.cos(a) * r, Math.sin(a) * r - up), v = Vision.aimed(list, c); if (!v) continue;
-    if (v.unclear) miss = "Can't tell who that is"; else if (v.player.team === p.team) miss = 'Teammate'; else if (v.player.down > 0) miss = 'Already out';
+    if (v.unclear) miss = 'Not a scanned player'; else if (v.player.team === p.team) miss = 'Teammate'; else if (v.player.down > 0) miss = 'Already out';
     else { const h = got.get(v.player.id) || { v, n: 0, head: 0 }; h.n++; if (Vision.headshot(v, c)) h.head++; got.set(v.player.id, h); }
   }
   const best = [...got].sort((a, b) => b[1].n - a[1].n)[0];
@@ -225,9 +227,11 @@ function draw(now, p) {
   for (const s of seen) {
     const o = screen === 'game' ? s.player : null, col = o ? css[o.team] : '#f4f6f2'; let tx, ty;
     if (s.pt) {
-      const q = s.pt; g.strokeStyle = col; g.lineWidth = s === target ? 5 : 3; g.globalAlpha = o?.down > 0 ? .3 : .9;
-      g.beginPath(); [11, 12, 24, 23].forEach((i, n) => g[n ? 'lineTo' : 'moveTo'](X(q[i].x), Y(q[i].y))); g.closePath(); g.stroke(); g.globalAlpha = 1;
-      const sh = Math.hypot(q[11].x - q[23].x, q[11].y - q[23].y) * k; tx = X(q[0].x); ty = Y(q[0].y) - sh * .45;
+      const q = s.pt, b = s.frame, x0 = X(b.x0), x1 = X(b.x1), y0 = Y(b.y0), y1 = Y(b.y1), c = Math.min(26, (x1 - x0) * .28, (y1 - y0) * .2);
+      const corners = () => { g.beginPath(); for (const [x, y, dx, dy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x1, y1, -1, -1], [x0, y1, 1, -1]]) { g.moveTo(x + dx * c, y); g.lineTo(x, y); g.lineTo(x, y + dy * c); } g.stroke(); };
+      g.globalAlpha = o?.down > 0 || (screen === 'game' && !o) ? .35 : 1; g.strokeStyle = '#14171a'; g.lineWidth = s === target && o ? 7 : 5; corners(); g.strokeStyle = col; g.lineWidth = s === target && o ? 4 : 2.5; corners(); g.globalAlpha = 1;
+      const r = screen === 'scan' && Vision.patch(q); if (r) { g.strokeStyle = s.raw ? Vision.swatch(s.raw) : '#fff'; g.lineWidth = 5; g.strokeRect(X(r.x0), Y(r.y0), (r.x1 - r.x0) * k, (r.y1 - r.y0) * k); g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.strokeRect(X(r.x0) - 4, Y(r.y0) - 4, (r.x1 - r.x0) * k + 8, (r.y1 - r.y0) * k + 8); }
+      tx = (x0 + x1) / 2; ty = y0 - 14;
     } else { tx = X(s.box.cx); ty = Y(s.box.cy) - s.box.size * k * 2.2; }
     if (o) {
       ty = Math.max(170, ty); const t = `${sign[o.team]} ${o.name}`; g.font = '700 16px system-ui,sans-serif'; const w = g.measureText(t).width + 18;
