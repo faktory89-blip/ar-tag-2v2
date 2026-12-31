@@ -3,7 +3,7 @@
 //   const FILES = { rifle: 'sounds/rifle.wav', music: 'sounds/match.mp3' };
 const FILES = {};
 const Sound = (() => {
-  let ac, sfx, guns, mus, room, noise, style = 'real', vol = .5, on = true, timer, step = 0, at = 0, heat = 0, song, songGain, playing = false; const own = {};
+  let ac, sfx, guns, mus, bus = {}, room, noise, style = 'real', vol = .5, on = true, timer, step = 0, at = 0, heat = 0, song, songGain, playing = false; const own = {};
   function build(ctx) {
     const out = ctx.createDynamicsCompressor(); out.threshold.value = -10; out.ratio.value = 8; out.attack.value = .001; out.release.value = .12; out.connect(ctx.destination);
     sfx = ctx.createGain(); sfx.gain.value = .8; sfx.connect(out);
@@ -12,6 +12,13 @@ const Sound = (() => {
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     const len = ctx.sampleRate * 1.3, ir = ctx.createBuffer(2, len, ctx.sampleRate); // open-air echo
     for (let c = 0; c < 2; c++) { const b = ir.getChannelData(c); for (let i = 0; i < len; i++) { const t = i / ctx.sampleRate; b[i] = (Math.random() * 2 - 1) * Math.exp(-t * 5) * (t < .03 ? .1 : 1); } for (const t of [.09, .17, .31]) for (let i = 0; i < 400; i++) b[(t * ctx.sampleRate | 0) + i + c * 90] += (Math.random() * 2 - 1) * .9 * (1 - i / 400); }
+    // music busses: a choir shaped by three "ah" formants, dark strings, and a big stone hall around both
+    const hall = ctx.createConvolver(), hl = ctx.sampleRate * 2.6 | 0, hb = ctx.createBuffer(2, hl, ctx.sampleRate); for (let c = 0; c < 2; c++) { const b = hb.getChannelData(c); let lp = 0; for (let i = 0; i < hl; i++) { const x = i / hl; lp += ((Math.random() * 2 - 1) - lp) * (.6 - x * .5); b[i] = lp * Math.exp(-x * 5.5) * Math.min(1, i / 900); } }
+    hall.buffer = hb; const hg = ctx.createGain(); hg.gain.value = .9; hall.connect(hg).connect(mus);
+    const make = (dry, wet) => { const g = ctx.createGain(), d = ctx.createGain(), w = ctx.createGain(); d.gain.value = dry; w.gain.value = wet; g.connect(d).connect(mus); g.connect(w).connect(hall); return g; };
+    const choirOut = make(1.7, 2.1), choir = ctx.createGain(); for (const [f, q, v] of [[620, 5, 1], [1080, 6, .8], [2500, 7, .35], [240, 1.2, .5]]) { const b = ctx.createBiquadFilter(), g = ctx.createGain(); b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; g.gain.value = v; choir.connect(b).connect(g).connect(choirOut); }
+    const strOut = make(1.7, .7), strings = ctx.createBiquadFilter(); strings.frequency.value = 2600; strings.Q.value = .8; strings.connect(strOut);
+    bus = { choir, strings, drums: make(.9, .4) };
     room = ctx.createConvolver(); room.buffer = ir; const wet = ctx.createGain(), lp = ctx.createBiquadFilter(); lp.frequency.value = 2600; wet.gain.value = .3; room.connect(lp).connect(wet).connect(guns);
   }
   function unlock() {
@@ -60,17 +67,26 @@ const Sound = (() => {
   };
   const play = n => { if (ac) fx[n](); };
 
-  /* music: an original 16-step loop in E minor that builds in the last minute */
-  const BASS = [[40, 0, 40, 0, 0, 40, 0, 43], [40, 0, 40, 0, 0, 40, 0, 38], [36, 0, 36, 0, 0, 36, 0, 40], [38, 0, 38, 0, 0, 38, 42, 38]], ARP = [[64, 67, 71, 76], [64, 67, 71, 74], [60, 64, 67, 72], [62, 66, 69, 74]];
+  /* music: an original piece in G minor, twelve steps to a bar. Choir alone, then drums and strings, then everything */
+  const CHORD = [[43, 50, 55, 58], [39, 46, 51, 55], [41, 48, 53, 57], [43, 50, 55, 58], [43, 50, 55, 58], [46, 53, 58, 62], [36, 43, 48, 51], [38, 45, 50, 54]];
+  const TUNE = [ // [step, note, length]
+    [[0, 62, 6], [6, 55, 3], [9, 57, 3]], [[0, 58, 9], [9, 60, 3]], [[0, 57, 5], [5, 53, 1], [6, 55, 6]], [[0, 55, 10]],
+    [[0, 62, 6], [6, 65, 3], [9, 63, 3]], [[0, 62, 9], [9, 58, 3]], [[0, 60, 6], [6, 63, 3], [9, 60, 3]], [[0, 57, 6], [6, 54, 6]]];
+  const RIFF = [0, 1, 2, 1, 3, 1, 2, 1, 0, 1, 2, 1], DRUM = [[1, 0, 0, 0, 0, .5, .8, 0, 0, .4, 0, .5], [1, 0, .4, 0, 0, .5, .8, 0, .5, .7, .5, .8]];
   const hz = n => 440 * 2 ** ((n - 69) / 12);
+  function hold(t, n, dur, peak, dest, up, spread) { // slow swell from a few slightly detuned voices
+    const g = ac.createGain(); g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(peak, t + up); g.gain.setValueAtTime(peak, t + Math.max(up, dur - .1)); g.gain.linearRampToValueAtTime(.0001, t + dur + .35); g.connect(dest);
+    for (const c of [-spread, 0, spread * .8]) { const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz(n); o.detune.setValueAtTime(c - 14, t); o.detune.linearRampToValueAtTime(c, t + up); o.connect(g); o.start(t); o.stop(t + dur + .4); }
+  }
   function bar() {
-    while (at < now() + .25) {
-      const s = step % 16, b = (step >> 4) % 4, sect = (step >> 6) % 4, six = 60 / (heat ? 138 : 126) / 4, t = at;
-      if (s % 4 === 0 || (heat && s === 14)) tone(140, 42, .2, 'sine', .9, 0, mus, t);
-      if (s === 4 || s === 12) { burst(t, 'bandpass', 1900, 1200, .15, .5, .6, mus); tone(210, 130, .09, 'triangle', .3, 0, mus, t); }
-      if (s % 2 || heat) burst(t, 'highpass', 8000, 7000, s % 4 === 2 ? .09 : .035, .13, .7, mus);
-      if (s % 2 === 0 && BASS[b][s / 2]) { const o = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain(); o.type = 'sawtooth'; o.frequency.value = hz(BASS[b][s / 2]); f.frequency.setValueAtTime(900 + heat * 700, t); f.frequency.exponentialRampToValueAtTime(160, t + six * 1.8); f.Q.value = 6; env(g, t, .42, six * 1.9); o.connect(f).connect(g).connect(mus); o.start(t); o.stop(t + six * 2); }
-      if (sect || heat) { const n = ARP[b][(s * 3) % 4] + (s % 8 > 5 ? 12 : 0); if (s % 4 !== 3) tone(hz(n), hz(n), six * .9, 'square', .06 + heat * .03, 0, mus, t); }
+    while (at < now() + .4) {
+      const s = step % 12, b = (step / 12 | 0) % 8, part = heat ? 2 : [0, 1, 2, 2][(step / 48 | 0) % 4], six = 60 / (heat ? 96 : 78) / 3, t = at, c = CHORD[b];
+      for (const [at0, n, len] of TUNE[b]) if (at0 === s) { hold(t, n, len * six, .2, bus.choir, .12, 9); hold(t, n - 12, len * six, part ? .2 : .13, bus.choir, .16, 7); if (part === 2) hold(t, n + 12, len * six, .07, bus.choir, .2, 11); }
+      if (s === 0) { hold(t, c[0], 12 * six, .13, bus.strings, .3, 6); hold(t, c[1], 12 * six, .06, bus.strings, .4, 6); }
+      if (part) {
+        const v = DRUM[b % 2][s]; if (v) { tone(105, 44, .5, 'sine', v * .95, 0, bus.drums, t); burst(t, 'lowpass', 1500, 160, .14, v * .9, .7, bus.drums); }
+        const n = c[RIFF[s]] + 12, o = ac.createOscillator(), g = ac.createGain(); o.type = 'sawtooth'; o.frequency.value = hz(n); env(g, t, (s % 3 ? .12 : .2) * (part === 2 ? 1.2 : .8), six * .95); o.connect(g).connect(bus.strings); o.start(t); o.stop(t + six);
+      } else if (s === 0 && b % 2 === 0) tone(80, 38, 1.1, 'sine', .6, 0, bus.drums, t);
       step++; at += six;
     }
   }
@@ -88,5 +104,5 @@ const Sound = (() => {
     song = new Audio(URL.createObjectURL(file)); song.loop = true; songGain = ac.createMediaElementSource(song); songGain.connect(mus);
   }
   return { unlock, shot, reload, play, start, stop, useSong, set heat(v) { heat = v ? 1 : 0; }, set style(s) { style = s; }, music(o, v) { on = o; vol = v; level(); }, get on() { return on; }, get running() { return playing; },
-    async render(id, secs = 1.6) { const keep = [ac, sfx, guns, mus, room, noise]; ac = new OfflineAudioContext(1, 44100 * secs, 44100); build(ac); const o = ac; id === 'music' ? (step = 64, at = 0, on = true, Object.defineProperty(o, 'currentTime', { value: secs }), level(), bar()) : shot(id); [ac, sfx, guns, mus, room, noise] = keep; return (await o.startRendering()).getChannelData(0); } };
+    async render(id, secs = 1.6) { const keep = [ac, sfx, guns, mus, bus, room, noise]; ac = new OfflineAudioContext(1, 44100 * secs, 44100); build(ac); const o = ac; id === 'music' ? (step = 96, at = 0, on = true, Object.defineProperty(o, 'currentTime', { value: secs }), level(), bar()) : shot(id); [ac, sfx, guns, mus, bus, room, noise] = keep; return (await o.startRendering()).getChannelData(0); } };
 })();

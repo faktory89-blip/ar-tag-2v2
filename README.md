@@ -24,6 +24,7 @@ Realistic gunfire sounds can alarm neighbors. Use an earbud or switch to the toy
 ## Make it yours
 
 - **Weapons:** edit the numbers in `weapons.js`.
+- **3D models:** export a `.glb` from Blender and list it in `MODELS` at the top of `viewmodel.js`.
 - **Your own recordings or music:** add the files to this folder and list them in `FILES` at the top of `audio.js`.
 
 ## How it works
@@ -33,6 +34,7 @@ Realistic gunfire sounds can alarm neighbors. Use an earbud or switch to the toy
 | `vision.js` | Finds people (MediaPipe Pose), then names them by printed marker or shirt color |
 | `net.js` | Phone-to-phone links (PeerJS/WebRTC). The host decides health, score and time |
 | `weapons.js` | Damage, range, recoil, ammo and reload for each weapon |
+| `viewmodel.js` | The 3D weapon in your hands (three.js) |
 | `audio.js` | Weapon sounds and the match music |
 | `game.js` | Screens, controls, sound and drawing |
 

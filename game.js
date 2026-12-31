@@ -136,14 +136,14 @@ function results() {
 let side = false, mags = {}, heat = 0, climb = 0, scoped = false, outside = false;
 const gunId = () => side ? 'pistol' : me()?.gun || 'rifle', gun = () => WEAPONS[gunId()], left = () => mags[gunId()] ??= gun().mag;
 function aimDown(v) { scoped = v && !!gun().zoom; Vision.zoom = scoped ? gun().zoom : 1; Vision.video.style.transform = scoped ? `scale(${gun().zoom})` : ''; }
-function fresh() { mags = {}; reloading = 0; side = false; heat = climb = 0; aimDown(false); }
-function reload() { if (reloading || left() === gun().mag || S?.phase !== 'play') return; reloading = performance.now() + gun().load; aimDown(false); Sound.reload(gunId(), gun().load); }
+function fresh() { window.Weapon3D?.cancel(); mags = {}; reloading = 0; side = false; heat = climb = 0; aimDown(false); }
+function reload() { if (reloading || left() === gun().mag || S?.phase !== 'play') return; reloading = performance.now() + gun().load; aimDown(false); Sound.reload(gunId(), gun().load); window.Weapon3D?.reload(gun().load); }
 function shoot() {
   const now = performance.now(), p = me(), id = gunId(), w = WEAPONS[id];
   if (S?.phase !== 'play' || !p || p.down > 0 || reloading || now - lastShot < w.gap) return;
   if (outside) return say('Go back to the play area');
   if (!left()) { sfx.dry(); holding = false; return reload(); }
-  lastShot = flash = now; mags[id]--; Sound.shot(id); buzz(w.auto ? 12 : 30);
+  lastShot = flash = now; mags[id]--; Sound.shot(id); window.Weapon3D?.shot(id); buzz(w.auto ? 12 : 30);
   const wide = (scoped ? w.scoped : w.spread) + heat, up = climb; heat = Math.min(2.5, heat + w.kick * .3); climb = Math.min(3, climb + w.kick * .5);
   if (!Vision.ready) return say('Player finder still loading');
   const list = Vision.visible(others(), p.team), got = new Map(); let miss = '';
@@ -161,7 +161,7 @@ function gunCards(box) {
 }
 gunCards($('guns')); gunCards($('guns2'));
 const markGun = () => { for (const b of document.querySelectorAll('[data-gun]')) b.setAttribute('aria-pressed', String(b.dataset.gun === me()?.gun)); };
-$('swap').onclick = () => { if (me()?.gun === 'pistol') return; side = !side; reloading = 0; aimDown(false); sfx.swap(); };
+$('swap').onclick = () => { if (me()?.gun === 'pistol') return; side = !side; reloading = 0; window.Weapon3D?.cancel(); aimDown(false); sfx.swap(); };
 $('scope').onclick = () => { if (!reloading) aimDown(!scoped); };
 
 /* sound settings, kept on this phone */
@@ -213,6 +213,7 @@ function frame() {
       if (n !== beepAt && n <= 3 && n > 0) sfx.beep(); beepAt = n;
     }
   }
+  window.Weapon3D?.frame({ id: gunId(), show: screen === 'game' && !scoped && !(p.down > 0) && S.phase === 'play', video: Vision.video });
   draw(now, p);
 }
 function draw(now, p) {
@@ -240,7 +241,8 @@ function draw(now, p) {
   if (scoped) { // dark surround with a round sight picture
     const R = Math.min(W, H) * .44; g.fillStyle = '#000'; g.beginPath(); g.rect(0, 0, W, H); g.moveTo(cx + R, cy); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill('evenodd'); g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(cx - R, cy); g.lineTo(cx - 30, cy); g.moveTo(cx + 30, cy); g.lineTo(cx + R, cy); g.moveTo(cx, cy + 30); g.lineTo(cx, cy + R); g.stroke(); return;
   }
-  // toy blaster, seen from behind, plus the bolt
+  if (window.Weapon3D) return;
+  // simple flat blaster, used only if the 3D one can't load. Seen from behind, plus the bolt
   const bx = W * .5 + 40, by = H - 165 + pop * 14, mx = cx + 16, my = H * .5 + (H * .5 - 165) * .45;
   if (pop > 0) { g.strokeStyle = css[p.team]; g.lineWidth = 3 + pop * 7; g.globalAlpha = pop; g.beginPath(); g.moveTo(mx, my + pop * 14); g.lineTo(cx, cy); g.stroke(); g.globalAlpha = 1; }
   const poly = (c, ...pts) => { g.fillStyle = c; g.beginPath(); pts.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](x, y)); g.closePath(); g.fill(); };

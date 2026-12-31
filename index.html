@@ -7,9 +7,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>AR Tag 2v2</title>
 <link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}</script>
 </head>
 <body>
 <video id="cam" playsinline muted autoplay></video>
+<canvas id="gun"></canvas>
 <canvas id="hud"></canvas>
 
 <main id="home" class="screen on">
@@ -94,5 +96,6 @@
 <script src="vision.js"></script>
 <script src="net.js"></script>
 <script src="game.js"></script>
+<script type="module" src="viewmodel.js"></script>
 </body>
 </html>
